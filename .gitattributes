@@ -1,0 +1,3 @@
+test/fixtures/*.bin binary
+test/fixtures/*.xlog binary
+test/fixtures/*.golden binary
