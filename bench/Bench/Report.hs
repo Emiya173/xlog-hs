@@ -1,10 +1,10 @@
 module Bench.Report (Engine (..), Sample (..), renderCsv, renderReport) where
 
 import Bench.Corpus
-import Data.List (sort)
+import Data.List (intercalate, sort)
 import Text.Printf (printf)
 
-data Engine = Baseline | Candidate deriving (Eq, Show)
+data Engine = Baseline | Candidate | Python deriving (Eq, Show)
 
 data Sample = Sample
   { sampleScenario :: !String
@@ -35,14 +35,16 @@ renderReport metadata scenarios samples = unlines $
   ["# Xlog migration benchmark", ""] ++ metadata ++
   [ "", "Wall-clock process time: startup + read + decode + write; warm filesystem cache, no fsync."
   , "Corpus generation, output deletion and byte-for-byte verification are outside the timed region."
-  , "Each engine is warmed up first; measured order alternates by round. Every run must match the expected output."
-  , "This compares the supplied binaries and their default directory concurrency, not language performance in isolation."
-  , "", "| Scenario | Files | Input MiB | Output MiB | C++ median ms | Haskell median ms | C++ / Haskell | Haskell output MiB/s |"
-  , "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+  , "Each engine is warmed up first; measured order rotates by round. Every run must match the expected output."
+  , "This compares the supplied programs and their default directory concurrency, not language performance in isolation."
+  , "", tableLine (["Scenario", "Files", "Input MiB", "Output MiB"]
+      ++ [label engine ++ " median ms" | engine <- engines]
+      ++ ratiosHeader ++ ["Haskell output MiB/s"])
+  , tableLine ("---" : replicate (4 + length engines + length ratiosHeader) "---:")
   ] ++ map row scenarios ++
-  [ "", "A ratio above 1 means Haskell is faster; below 1 means C++ is faster."
-  , "", "| Scenario | C++ min–max ms | Haskell min–max ms |"
-  , "| --- | ---: | ---: |"
+  [ "", "Ratios divide the named program's time by Haskell's time: above 1 means Haskell is faster."
+  , "", tableLine ("Scenario" : [label engine ++ " min–max ms" | engine <- engines])
+  , tableLine ("---" : replicate (length engines) "---:")
   ] ++ map spread scenarios ++
   [ "", "Synthetic corpus: deterministic log-shaped text, distinct records, alternating DEFLATE/Zstd files in mixed directories."
   , "Encrypted records use secp256k1 ECDH + 16-round TEA with the supplied legacy key; the key is never written to this report."
@@ -51,17 +53,24 @@ renderReport metadata scenarios samples = unlines $
   , "Raw measured samples are in `samples.csv`."
   ]
   where
+    engines = [Baseline, Candidate] ++ [Python | any ((== Python) . sampleEngine) samples]
+    label Baseline = "C++"
+    label Candidate = "Haskell"
+    label Python = "Python"
+    ratiosHeader = [label engine ++ " / Haskell" | engine <- engines, engine /= Candidate]
+    tableLine cells = "| " ++ intercalate " | " cells ++ " |"
     times scenario engine = [sampleSeconds sample | sample <- samples,
       sampleScenario sample == scenarioName scenario, sampleEngine sample == engine]
     row scenario =
-      let baseline = median (times scenario Baseline)
-          candidate = median (times scenario Candidate)
-      in printf "| %s | %d | %.3f | %.3f | %.3f | %.3f | %.3fx | %.2f |"
-           (scenarioName scenario) (length (scenarioFiles scenario))
-           (fromIntegral (encodedBytes scenario) / 1048576 :: Double)
-           (fromIntegral (plainBytes scenario) / 1048576 :: Double)
-           (baseline * 1000) (candidate * 1000) (baseline / candidate) (throughput scenario candidate)
+      let candidate = median (times scenario Candidate)
+      in tableLine $
+           [ scenarioName scenario, show (length (scenarioFiles scenario))
+           , printf "%.3f" (fromIntegral (encodedBytes scenario) / 1048576 :: Double)
+           , printf "%.3f" (fromIntegral (plainBytes scenario) / 1048576 :: Double)
+           ] ++ [printf "%.3f" (median (times scenario engine) * 1000) | engine <- engines]
+           ++ [printf "%.3fx" (median (times scenario engine) / candidate) | engine <- engines, engine /= Candidate]
+           ++ [printf "%.2f" (throughput scenario candidate)]
     range scenario engine = case sort (times scenario engine) of
       [] -> "n/a"
       low : rest -> printf "%.3f–%.3f" (low * 1000) (foldl max low rest * 1000)
-    spread scenario = "| " ++ scenarioName scenario ++ " | " ++ range scenario Baseline ++ " | " ++ range scenario Candidate ++ " |"
+    spread scenario = tableLine (scenarioName scenario : [range scenario engine | engine <- engines])

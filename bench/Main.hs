@@ -27,12 +27,13 @@ import Xlog (PrivateKey, parsePrivateKey)
 
 data Options = Options
   { baselinePath :: Maybe FilePath, candidatePath :: Maybe FilePath
+  , pythonScript :: Maybe FilePath, pythonPath :: Maybe FilePath
   , keyPath :: Maybe FilePath, outputPath :: Maybe FilePath
   , rounds :: Int, warmups :: Int, files :: Int, records :: Int, recordBytes :: Int
   }
 
 defaults :: Options
-defaults = Options Nothing Nothing Nothing Nothing 5 1 32 128 16384
+defaults = Options Nothing Nothing Nothing Nothing Nothing Nothing 5 1 32 128 16384
 
 type Update = Options -> Either String Options
 
@@ -40,6 +41,8 @@ flags :: [OptDescr Update]
 flags =
   [ Option [] ["baseline"] (ReqArg (\p o -> Right o { baselinePath = Just p }) "PATH") "old C++ executable (required)"
   , Option [] ["candidate"] (ReqArg (\p o -> Right o { candidatePath = Just p }) "PATH") "Haskell executable (default: Cabal-built xlog-hs)"
+  , Option [] ["python-script"] (ReqArg (\p o -> Right o { pythonScript = Just p }) "PATH") "optional Python decoder to include unchanged"
+  , Option [] ["python"] (ReqArg (\p o -> Right o { pythonPath = Just p }) "PATH") "Python interpreter (default: python2 on PATH)"
   , Option [] ["key-file"] (ReqArg (\p o -> Right o { keyPath = Just p }) "PATH") "legacy key (default: XDG xlog/private.key)"
   , Option [] ["output"] (ReqArg (\p o -> Right o { outputPath = Just p }) "DIR") "new report directory (default: bench/results/TIMESTAMP)"
   , numeric "rounds" "measured rounds per engine (default 5)" (\n o -> o { rounds = n })
@@ -75,6 +78,18 @@ run options = do
   new <- maybe (findExecutable "xlog-hs" >>= maybe (fail "Cannot locate xlog-hs; use --candidate") executable)
     executable (candidatePath options)
   when (old == new) (fail "Baseline and candidate must be different executables")
+  python <- case pythonScript options of
+    Nothing -> do
+      when (pythonPath options /= Nothing) (fail "--python requires --python-script")
+      pure Nothing
+    Just path -> do
+      script <- executable path
+      interpreter <- maybe
+        (findExecutable "python2" >>= maybe (fail "Cannot locate python2; use --python") executable)
+        executable (pythonPath options)
+      (code, out, err) <- readCreateProcessWithExitCode (proc interpreter ["--version"]) ""
+      unless (code == ExitSuccess) (fail "Cannot query Python interpreter version")
+      pure (Just (interpreter, script, unwords (words (out ++ err))))
   defaultKey <- getXdgDirectory XdgConfig ("xlog" </> "private.key")
   keyFile <- makeAbsolute (fromMaybe defaultKey (keyPath options))
   key <- readKey keyFile
@@ -90,6 +105,13 @@ run options = do
   cores <- getNumProcessors
   oldIdentity <- identity old
   newIdentity <- identity new
+  pythonMetadata <- case python of
+    Nothing -> pure []
+    Just (interpreter, script, version) -> do
+      scriptIdentity <- identity script
+      pure ["- Python script: " ++ scriptIdentity,
+        "- Python interpreter: `" ++ interpreter ++ "` (" ++ version ++ ")",
+        "- Python arguments: -B SCRIPT INPUT; script and its directory execution policy are unchanged"]
   temporary <- getTemporaryDirectory
   let metadata =
         [ "- UTC: " ++ show now
@@ -103,7 +125,14 @@ run options = do
         , "- Candidate arguments: --private-key-file KEY_FILE INPUT; default automatic workers, no explicit --jobs"
         , "- Baseline arguments: INPUT; original directory worker policy unchanged"
         , "- GHCRTS is removed from child environments; binaries are not rebuilt or modified by this benchmark."
-        ]
+        ] ++ pythonMetadata
+      engines = [Baseline, Candidate] ++ [Python | Just _ <- [python]]
+      command scenario engine = case engine of
+        Baseline -> pure (old, [scenarioInput scenario])
+        Candidate -> pure (new, ["--private-key-file", keyFile, scenarioInput scenario])
+        Python -> case python of
+          Just (interpreter, script, _) -> pure (interpreter, ["-B", script, scenarioInput scenario])
+          Nothing -> fail "Python runner is not configured"
   createDirectoryIfMissing True output
   environment <- filter ((/= "GHCRTS") . fst) <$> getEnvironment
   withTempDirectory "xlog-migration-bench-" $ \root -> do
@@ -116,9 +145,7 @@ run options = do
             let path = input ++ ".log"
             present <- doesFileExist path
             when present (removeFile path)
-          let (program, arguments) = case engine of
-                Baseline -> (old, [scenarioInput scenario])
-                Candidate -> (new, ["--private-key-file", keyFile, scenarioInput scenario])
+          (program, arguments) <- command scenario engine
           start <- getMonotonicTimeNSec
           result <- timeout (300 * 1000000) $ readCreateProcessWithExitCode
             (proc program arguments) { env = Just environment } ""
@@ -133,9 +160,10 @@ run options = do
           pure (fromIntegral (end - start) / 1e9 :: Double)
         measure scenario = do
           putStrLn ("Warming and validating " ++ scenarioName scenario ++ "...")
-          forM_ [1..warmups options] $ \_ -> mapM_ (one scenario) [Baseline, Candidate]
+          forM_ [1..warmups options] $ \_ -> mapM_ (one scenario) engines
           concat <$> forM [1..rounds options] (\roundNo -> do
-            let order = if odd roundNo then [Baseline, Candidate] else [Candidate, Baseline]
+            let offset = (roundNo - 1) `mod` length engines
+                order = drop offset engines ++ take offset engines
             forM order $ \engine -> do
               seconds <- one scenario engine
               printf "%s round %d %s: %.3f ms\n" (scenarioName scenario) roundNo (show engine) (seconds * 1000)

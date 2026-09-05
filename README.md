@@ -150,8 +150,13 @@ cabal run generate-fixtures -- --check test/fixtures
 
 ```bash
 cabal bench migration-bench --benchmark-options='--baseline /path/to/old-xlog --candidate /path/to/new-xlog'
+
+# 可选加入 Python 解码器；默认使用 python2，可通过 --python 指定解释器
+cabal bench migration-bench --benchmark-options='--baseline /path/to/old-xlog --python-script /path/to/decode.py --rounds 6'
 ```
 
 每个场景默认预热一次、测量五次，交替执行顺序；每次均校验输出。报告包含中位数、吞吐量和 CSV 原始数据。方法、可调参数及限制见 [bench/README.md](bench/README.md)，本次实测见 [bench/RESULTS.md](bench/RESULTS.md)。benchmark 另使用随 GHC 提供的 `time`，不增加 Haskell 外部包依赖。
+
+Python 2.7 原脚本的三方对比见 [bench/PYTHON-RESULTS.md](bench/PYTHON-RESULTS.md)：三方测量使用六轮循环移位，保持原程序和默认并行策略，并校验每次输出。
 
 实现时核对了 [zlib 手册](https://www.zlib.net/manual.html)、[Zstd 流式 API](https://github.com/facebook/zstd/blob/dev/lib/zstd.h) 和 [OpenSSL EVP ECDH](https://docs.openssl.org/3.0/man3/EVP_PKEY_derive/)；格式和 TEA 参数以本地参考项目为准。MIT 许可证保留原项目版权声明；系统库沿用各自许可证。

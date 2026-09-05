@@ -13,7 +13,9 @@ extra-source-files:
     README.md
     bench/README.md
     bench/RESULTS.md
+    bench/PYTHON-RESULTS.md
     bench/samples-20260905.csv
+    bench/samples-python-20260905.csv
     test/fixtures/*.xlog
     test/fixtures/*.golden
     test/fixtures/*.bin
