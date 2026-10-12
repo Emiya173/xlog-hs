@@ -151,7 +151,7 @@ pooled count action items = do
         case next of
           Nothing -> pure ok
           Just x -> action x >>= \success -> worker (ok && success)
-  mapM_ (\done -> forkFinally (worker True) (putMVar done)) completions
+  mapM_ (forkFinally (worker True) . putMVar) completions
   outcomes <- mapM takeMVar completions
   mapM (either throwIO pure) (outcomes :: [Either SomeException Bool])
 
