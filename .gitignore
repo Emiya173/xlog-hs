@@ -3,3 +3,6 @@
 *.o
 *.xlog.log
 /bench/results/
+/result
+/result-*
+/.direnv/

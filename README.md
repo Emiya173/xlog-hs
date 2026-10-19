@@ -4,6 +4,19 @@
 
 ## 构建与运行
 
+源码与测试在 [Emiya173/xlog-hs](https://github.com/Emiya173/xlog-hs) 独立维护；NUR 只保存固定提交、源码哈希和打包定义。
+
+使用 Nix 时，仓库提供固定的稳定包集和完整测试入口：
+
+```bash
+nix build .#xlog
+./result/bin/xlog app.xlog
+./scripts/check.sh            # 构建并运行核心、CLI、格式和脚本检查
+nix develop                   # GHC、Cabal 和 native 开发依赖
+```
+
+`xlog` 与 `xlog-hs` 两个命令均可使用，命令行行为相同。`nix/package.nix` 保存由 Cabal 清单生成的依赖定义，修改 Haskell 依赖时同步更新；Nix 构建会执行下面的两个测试套件。
+
 需要 GHC ≥ 9.2（含 hsc2hs）、Cabal、C99 编译器、pkg-config，以及 zlib ≥ 1.2.11、libzstd ≥ 1.4.0、OpenSSL libcrypto ≥ 3.0 的开发文件。已在 Linux / GHC 9.12.2 下验证。
 
 ```bash
